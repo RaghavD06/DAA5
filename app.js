@@ -11,7 +11,34 @@ function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':
 function lines(){ $('#lines').textContent=Array.from({length:Math.max(1,editor.value.split('\n').length)},(_,i)=>i+1).join('\n') }
 function renderNav(){ $('#problems').innerHTML=problems.map((p,i)=>`<button class="problem ${i===current?'selected':''}" data-i="${i}"><span class="idx">${String(i+1).padStart(2,'0')}</span><span>${p.title}</span><span class="check">${solved[p.id]?'✓':''}</span></button>`).join('');const count=Object.keys(solved).length;$('#progress').textContent=`${count} / 6 solved`;$('#bar').style.width=(count/6*100)+'%';document.querySelectorAll('.problem').forEach(b=>b.onclick=()=>select(+b.dataset.i)) }
 function select(i){if(worker){worker.terminate();worker=null} current=i;let p=problems[i];$('#title').textContent=p.title;$('#crumb').textContent=p.title.toUpperCase();$('#number').textContent=String(i+1).padStart(2,'0');$('#difficulty').textContent=p.level;editor.value=localStorage.getItem('dp-code-'+p.id)??p.starter;lines();$('#result-label').textContent='READY';$('#output').innerHTML='<div class="empty-icon">⌁</div><strong>Ready when you are</strong><p>Run your code to check the example cases.</p>';$('#description').innerHTML=`<p>${escapeHtml(p.intro)}</p><h3>Input format</h3><p>${escapeHtml(p.format)}</p><h3>Example</h3><div class="example"><b>Input</b>\n${escapeHtml(p.tests[0][0])}\n\n<b>Output</b>\n${escapeHtml(p.tests[0][1])}</div><h3>Constraints</h3><ul class="constraints">${p.constraints.map(x=>`<li>${escapeHtml(x)}</li>`).join('')}</ul><h3>How to solve</h3><p>Complete the function in the editor. Read from standard input and print your answer. Run checks the example; Submit checks all test cases.</p>`;renderNav()}
-editor.addEventListener('input',()=>{localStorage.setItem('dp-code-'+problems[current].id,editor.value);lines()});editor.addEventListener('scroll',()=>{$('#lines').scrollTop=editor.scrollTop});editor.addEventListener('keydown',e=>{if(e.key==='Tab'){e.preventDefault();let a=editor.selectionStart,b=editor.selectionEnd;editor.setRangeText('    ',a,b,'end');editor.dispatchEvent(new Event('input'))}});
+editor.addEventListener('input',()=>{localStorage.setItem('dp-code-'+problems[current].id,editor.value);lines()});editor.addEventListener('scroll',()=>{$('#lines').scrollTop=editor.scrollTop});
+editor.addEventListener('keydown', e => {
+  const start = editor.selectionStart, end = editor.selectionEnd, value = editor.value;
+  const pairs = {'(': ')', '[': ']', '{': '}'};
+  if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    e.preventDefault();
+    const lineStart = value.lastIndexOf('\n', start - 1) + 1;
+    const before = value.slice(lineStart, start);
+    const indent = (before.match(/^[ \t]*/) || [''])[0];
+    const extra = /:\s*(?:#.*)?$/.test(before) ? '    ' : '';
+    editor.setRangeText('\n' + indent + extra, start, end, 'end');
+    editor.dispatchEvent(new Event('input'));
+  } else if (pairs[e.key] && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    e.preventDefault();
+    const selected = value.slice(start, end);
+    editor.setRangeText(e.key + selected + pairs[e.key], start, end, 'end');
+    editor.setSelectionRange(start + 1, start + 1 + selected.length);
+    editor.dispatchEvent(new Event('input'));
+  } else if (Object.values(pairs).includes(e.key) && start === end && value[start] === e.key) {
+    e.preventDefault();
+    editor.setSelectionRange(start + 1, start + 1);
+  } else if (e.key === 'Backspace' && start === end && start > 0 && pairs[value[start - 1]] === value[start]) {
+    e.preventDefault();
+    editor.setRangeText('', start - 1, start + 1, 'end');
+    editor.dispatchEvent(new Event('input'));
+  }
+});
+editor.addEventListener('keydown',e=>{if(e.key==='Tab'){e.preventDefault();let a=editor.selectionStart,b=editor.selectionEnd;editor.setRangeText('    ',a,b,'end');editor.dispatchEvent(new Event('input'))}});
 $('#reset').onclick=()=>{if(confirm('Reset this problem’s code to the starter?')){editor.value=problems[current].starter;localStorage.removeItem('dp-code-'+problems[current].id);lines()}};
 function execute(all){if(worker)worker.terminate();let p=problems[current], index=current;let tests=all?p.tests:p.tests.slice(0,1);$('#result-label').textContent='RUNNING';$('#output').innerHTML='<p>Loading Python and running your code… The first run may take a moment.</p>';worker=new Worker('worker.js');let timer=setTimeout(()=>{worker?.terminate();worker=null;$('#result-label').textContent='TIME LIMIT';$('#output').innerHTML='<p class="fail">Execution timed out. Check for an infinite loop, or try again if Python is still downloading.</p>'},60000);worker.onmessage=e=>{clearTimeout(timer);worker.terminate();worker=null;if(index!==current)return;let r=e.data;if(r.error){$('#result-label').textContent='ERROR';$('#output').innerHTML=`<pre class="fail">${escapeHtml(r.error)}</pre>`;return}let passed=r.results.filter(x=>x.pass).length;$('#result-label').textContent=passed===tests.length?'ACCEPTED':'WRONG ANSWER';$('#result-label').style.color=passed===tests.length?'#b8f36e':'#ff8c87';$('#output').innerHTML=`<strong class="${passed===tests.length?'pass':'fail'}">${passed} / ${tests.length} test cases passed</strong>`+r.results.map((x,i)=>`<div class="case"><strong class="${x.pass?'pass':'fail'}">${x.pass?'✓':'✕'} Case ${i+1}</strong><pre>Input: ${escapeHtml(tests[i][0])}\nExpected: ${escapeHtml(tests[i][1])}\nYour output: ${escapeHtml(x.actual)}</pre></div>`).join('');if(all&&passed===tests.length){solved[p.id]=true;localStorage.setItem('dp-solved',JSON.stringify(solved));renderNav()}};worker.onerror=e=>{clearTimeout(timer);worker?.terminate();worker=null;$('#result-label').textContent='ERROR';$('#output').textContent='Unable to load the Python runtime. Check your internet connection and try again.'};worker.postMessage({code:editor.value,tests})}
 $('#run').onclick=()=>execute(false);$('#submit').onclick=()=>execute(true);select(0);
